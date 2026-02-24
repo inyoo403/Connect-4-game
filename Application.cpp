@@ -6,38 +6,31 @@
 #include "classes/Connect4.h"
 
 namespace ClassGame {
-        //
-        // our global variables
-        //
         Game *game = nullptr;
         bool gameOver = false;
         int gameWinner = -1;
         bool selectingConnect4Mode = false;
+        bool selectingAIPlayer = false;
 
-        //
-        // game starting point
-        // this is called by the main render loop in main.cpp
-        //
+        // called once at startup to initialize
         void GameStartUp() 
         {
             game = nullptr;
         }
 
-        //
-        // game render loop
-        // this is called by the main render loop in main.cpp
-        //
+        // called every frame - renders menu, game board, and handles AI updates
         void RenderGame() 
         {
                 ImGui::DockSpaceOverViewport();
-
-                //ImGui::ShowDemoWindow();
-
                 ImGui::Begin("Settings");
 
                 if (gameOver) {
                     ImGui::Text("Game Over!");
-                    ImGui::Text("Winner: %d", gameWinner);
+                    if (gameWinner >= 0) {
+                        ImGui::Text("Winner: Player %d", gameWinner + 1);
+                    } else {
+                        ImGui::Text("Result: Draw!");
+                    }
                     if (ImGui::Button("Reset Game")) {
                         game->stopGame();
                         game->setUpBoard();
@@ -53,7 +46,8 @@ namespace ClassGame {
                         gameWinner = -1;
                     }
                 }
-                if (!game && !selectingConnect4Mode) {
+
+                if (!game && !selectingConnect4Mode && !selectingAIPlayer) {
                     if (ImGui::Button("Start Tic-Tac-Toe")) {
                         game = new TicTacToe();
                         game->setUpBoard();
@@ -69,15 +63,13 @@ namespace ClassGame {
                     if (ImGui::Button("Start Connect-4")) {
                         selectingConnect4Mode = true;
                     }
-                } else if (!game && selectingConnect4Mode) {
+                }
+                else if (!game && selectingConnect4Mode && !selectingAIPlayer) {
                     ImGui::Text("Select Connect-4 Mode:");
                     ImGui::Separator();
                     if (ImGui::Button("vs AI")) {
-                        Connect4* c4 = new Connect4();
-                        c4->setUseAI(true);
-                        game = c4;
-                        game->setUpBoard();
                         selectingConnect4Mode = false;
+                        selectingAIPlayer = true;
                     }
                     if (ImGui::Button("vs Player (2P)")) {
                         Connect4* c4 = new Connect4();
@@ -90,8 +82,36 @@ namespace ClassGame {
                     if (ImGui::Button("Back")) {
                         selectingConnect4Mode = false;
                     }
-                } else if (!gameOver) {
-                    ImGui::Text("Current Player Number: %d", game->getCurrentPlayer()->playerNumber());
+                }
+                else if (!game && selectingAIPlayer) {
+                    ImGui::Text("Select AI Player:");
+                    ImGui::Separator();
+                    ImGui::TextWrapped("Choose which player the AI will control.");
+                    ImGui::Spacing();
+                    if (ImGui::Button("AI plays as Player 1 (Red)")) {
+                        Connect4* c4 = new Connect4();
+                        c4->setUseAI(true);
+                        c4->setAIPlayerIndex(0);
+                        game = c4;
+                        game->setUpBoard();
+                        selectingAIPlayer = false;
+                    }
+                    if (ImGui::Button("AI plays as Player 2 (Yellow)")) {
+                        Connect4* c4 = new Connect4();
+                        c4->setUseAI(true);
+                        c4->setAIPlayerIndex(1);
+                        game = c4;
+                        game->setUpBoard();
+                        selectingAIPlayer = false;
+                    }
+                    ImGui::Separator();
+                    if (ImGui::Button("Back##aiselect")) {
+                        selectingAIPlayer = false;
+                        selectingConnect4Mode = true;
+                    }
+                }
+                else if (!gameOver && game) {
+                    ImGui::Text("Current Player Number: %d", game->getCurrentPlayer()->playerNumber() + 1);
                     ImGui::Text("Current Board State: %s", game->stateString().c_str());
                     ImGui::Separator();
                     if (ImGui::Button("Back to Menu")) {
@@ -115,10 +135,7 @@ namespace ClassGame {
                 ImGui::End();
         }
 
-        //
-        // end turn is called by the game code at the end of each turn
-        // this is where we check for a winner
-        //
+        // called at the end of each turn - checks for winner or draw
         void EndOfTurn() 
         {
             Player *winner = game->checkForWinner();

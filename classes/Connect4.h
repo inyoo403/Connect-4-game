@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <vector>
 #include <stack>
+#include <random>
 
 class Connect4 : public Game
 {
@@ -10,7 +11,7 @@ public:
     Connect4();
     ~Connect4();
 
-    // game overrides
+    // game interface overrides
     void        setUpBoard() override;
     Player*     checkForWinner() override;
     bool        checkForDraw() override;
@@ -22,10 +23,12 @@ public:
     bool        canBitMoveFromTo(Bit &bit, BitHolder &src, BitHolder &dst) override;
     void        stopGame() override;
 
-    // AI
+    // AI interface
     void        updateAI() override;
     bool        gameHasAI() override { return _useAI; }
     void        setUseAI(bool useAI) { _useAI = useAI; }
+    void        setAIPlayerIndex(int index) { _aiIndex = index; }
+    int         getAIPlayerIndex() const { return _aiIndex; }
     Grid*       getGrid() override { return _grid; }
 
 private:
@@ -37,6 +40,7 @@ private:
     uint64_t    _p2Bits;
     int         _heights[COLS];
 
+    // move history for undo
     struct Move { int col; uint64_t bit; int player; };
     std::stack<Move> _moveHistory;
 
@@ -49,17 +53,22 @@ private:
     void        undoMove();
     int         getLowestEmptyRow(int col) const;
 
-    // AI
+    // negamax AI
     static const int AI_DEPTH = 8;
     static const int MOVE_ORDER[COLS];
-    int         minimax(int depth, int alpha, int beta, bool maximizing);
-    int         evaluate() const;
+    int         negamax(int depth, int alpha, int beta, int color);
+    int         evaluate(int color) const;
     int         evaluateWindow(int countMe, int countOpp, int countEmpty) const;
     int         findBestMove();
+    int         countPairs(uint64_t bb) const;
+    int         countTriples(uint64_t bb) const;
+
+    // random engine for tie-breaking equal moves
+    mutable std::mt19937 _rng;
+
+    // game state
     int         _aiIndex;
-
     Bit*        PieceForPlayer(int playerNumber);
-
     bool        _useAI;
     Grid*       _grid;
 };

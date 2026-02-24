@@ -2,7 +2,7 @@
 
 const int Connect4::MOVE_ORDER[7] = {3, 2, 4, 1, 5, 0, 6};
 
-// constructor
+// constructor - sets up grid, bitboards, and random engine
 Connect4::Connect4()
 {
     _grid = new Grid(COLS, ROWS);
@@ -10,35 +10,37 @@ Connect4::Connect4()
     _p2Bits = 0;
     _aiIndex = 1;
     _useAI = true;
+    std::random_device rd;
+    _rng.seed(rd());
     for (int i = 0; i < COLS; i++) {
         _heights[i] = i * 7;
     }
 }
 
-// destructor
+// destructor - frees the grid
 Connect4::~Connect4()
 {
     delete _grid;
 }
 
-// convert grid (col, row) to bitboard index
+// converts (col, row) to a bitboard index
 int Connect4::bitIndex(int col, int row) const
 {
     return col * 7 + (5 - row);
 }
 
-// check if the given bitboard has 4 in a row
+// checks if the bitboard has 4 in a row using bit shifts
 bool Connect4::isWin(uint64_t bb) const
 {
     uint64_t m;
-    m = bb & (bb >> 1);  if (m & (m >> 2))  return true;   // vertical
-    m = bb & (bb >> 7);  if (m & (m >> 14)) return true;   // horizontal
-    m = bb & (bb >> 6);  if (m & (m >> 12)) return true;   // diagonal '\'
-    m = bb & (bb >> 8);  if (m & (m >> 16)) return true;   // diagonal '/'
+    m = bb & (bb >> 1);  if (m & (m >> 2))  return true;
+    m = bb & (bb >> 7);  if (m & (m >> 14)) return true;
+    m = bb & (bb >> 6);  if (m & (m >> 12)) return true;
+    m = bb & (bb >> 8);  if (m & (m >> 16)) return true;
     return false;
 }
 
-// check if all columns are full
+// returns true if every column is full
 bool Connect4::boardIsFull() const
 {
     for (int i = 0; i < COLS; i++) {
@@ -47,7 +49,7 @@ bool Connect4::boardIsFull() const
     return true;
 }
 
-// get list of columns that still have space
+// returns list of playable columns, ordered center-first
 std::vector<int> Connect4::getLegalMoves() const
 {
     std::vector<int> moves;
@@ -60,7 +62,7 @@ std::vector<int> Connect4::getLegalMoves() const
     return moves;
 }
 
-// drop a piece into a column and update the bitboard
+// places a piece in the column and updates the bitboard
 void Connect4::makeMove(int col, int playerIndex)
 {
     uint64_t moveBit = 1ULL << _heights[col];
@@ -73,7 +75,7 @@ void Connect4::makeMove(int col, int playerIndex)
     _heights[col]++;
 }
 
-// undo the last move (used by minimax)
+// undoes the last move (used during negamax search)
 void Connect4::undoMove()
 {
     Move last = _moveHistory.top();
@@ -86,7 +88,30 @@ void Connect4::undoMove()
     }
 }
 
-// get the lowest empty row in a column, or -1 if full
+// counts 2-in-a-row patterns using bit operations
+int Connect4::countPairs(uint64_t bb) const
+{
+    int count = 0;
+    count += __popcnt64(bb & (bb >> 1));
+    count += __popcnt64(bb & (bb >> 7));
+    count += __popcnt64(bb & (bb >> 6));
+    count += __popcnt64(bb & (bb >> 8));
+    return count;
+}
+
+// counts 3-in-a-row patterns using bit operations
+int Connect4::countTriples(uint64_t bb) const
+{
+    int count = 0;
+    uint64_t m;
+    m = bb & (bb >> 1);  count += __popcnt64(m & (bb >> 2));
+    m = bb & (bb >> 7);  count += __popcnt64(m & (bb >> 14));
+    m = bb & (bb >> 6);  count += __popcnt64(m & (bb >> 12));
+    m = bb & (bb >> 8);  count += __popcnt64(m & (bb >> 16));
+    return count;
+}
+
+// returns the lowest empty row in a column, or -1 if full
 int Connect4::getLowestEmptyRow(int col) const
 {
     int pieces = _heights[col] - col * 7;
@@ -94,7 +119,7 @@ int Connect4::getLowestEmptyRow(int col) const
     return ROWS - 1 - pieces;
 }
 
-// create a red or yellow piece for the given player
+// creates a red or yellow piece for the given player
 Bit* Connect4::PieceForPlayer(int playerNumber)
 {
     Bit *bit = new Bit();
@@ -104,30 +129,26 @@ Bit* Connect4::PieceForPlayer(int playerNumber)
     return bit;
 }
 
-// set up the board and reset everything
+// initializes the board and starts the game
 void Connect4::setUpBoard()
 {
     setNumberOfPlayers(2);
     _gameOptions.rowX = COLS;
     _gameOptions.rowY = ROWS;
     _grid->initializeSquares(80, "square.png");
-
     _p1Bits = 0;
     _p2Bits = 0;
     for (int i = 0; i < COLS; i++) {
         _heights[i] = i * 7;
     }
     while (!_moveHistory.empty()) _moveHistory.pop();
-
     if (gameHasAI()) {
-        setAIPlayer(1);
-        _aiIndex = 1;
+        setAIPlayer(_aiIndex);
     }
-
     startGame();
 }
 
-// handle clicking on an empty square to drop a piece
+// handles a click on an empty square - drops a piece with falling animation
 bool Connect4::actionForEmptyHolder(BitHolder &holder)
 {
     if (isWin(_p1Bits) || isWin(_p2Bits) || boardIsFull()) return false;
@@ -145,7 +166,6 @@ bool Connect4::actionForEmptyHolder(BitHolder &holder)
     int playerIdx = getCurrentPlayer()->playerNumber();
     Bit* bit = PieceForPlayer(playerIdx);
 
-    // falling animation from top
     ChessSquare* topSquare = _grid->getSquare(col, 0);
     if (topSquare) {
         bit->setPosition(topSquare->getPosition());
@@ -153,26 +173,24 @@ bool Connect4::actionForEmptyHolder(BitHolder &holder)
 
     targetSquare->setBit(bit);
     bit->moveTo(targetSquare->getPosition());
-
     makeMove(col, playerIdx);
-
     endTurn();
     return true;
 }
 
-// no dragging allowed in connect-4
+// dragging is disabled in connect-4
 bool Connect4::canBitMoveFrom(Bit &bit, BitHolder &src)
 {
     return false;
 }
 
-// no dragging allowed in connect-4
+// dragging is disabled in connect-4
 bool Connect4::canBitMoveFromTo(Bit &bit, BitHolder &src, BitHolder &dst)
 {
     return false;
 }
 
-// clean up the board and reset state
+// clears the board and resets all state
 void Connect4::stopGame()
 {
     _grid->forEachSquare([](ChessSquare* square, int x, int y) {
@@ -186,7 +204,7 @@ void Connect4::stopGame()
     while (!_moveHistory.empty()) _moveHistory.pop();
 }
 
-// return the winner, or nullptr if no winner yet
+// returns the winning player, or nullptr if no winner yet
 Player* Connect4::checkForWinner()
 {
     if (isWin(_p1Bits)) return getPlayerAt(0);
@@ -194,20 +212,20 @@ Player* Connect4::checkForWinner()
     return nullptr;
 }
 
-// return true if the board is full with no winner
+// returns true if the board is full with no winner
 bool Connect4::checkForDraw()
 {
     if (isWin(_p1Bits) || isWin(_p2Bits)) return false;
     return boardIsFull();
 }
 
-// return empty board state string
+// returns an empty board state string
 std::string Connect4::initialStateString()
 {
     return std::string(COLS * ROWS, '0');
 }
 
-// convert current board to a string
+// converts the current board to a string
 std::string Connect4::stateString()
 {
     std::string s(COLS * ROWS, '0');
@@ -220,7 +238,7 @@ std::string Connect4::stateString()
     return s;
 }
 
-// restore board from a state string
+// restores the board from a state string
 void Connect4::setStateString(const std::string &s)
 {
     _grid->forEachSquare([](ChessSquare* square, int x, int y) {
@@ -255,7 +273,6 @@ void Connect4::setStateString(const std::string &s)
         }
     }
 
-    // rebuild column heights from bitboard
     uint64_t allBits = _p1Bits | _p2Bits;
     for (int col = 0; col < COLS; col++) {
         _heights[col] = col * 7;
@@ -270,7 +287,7 @@ void Connect4::setStateString(const std::string &s)
     }
 }
 
-// score a window of 4 cells for AI evaluation
+// scores a window of 4 cells based on piece counts
 int Connect4::evaluateWindow(int countMe, int countOpp, int countEmpty) const
 {
     (void)countEmpty;
@@ -282,14 +299,13 @@ int Connect4::evaluateWindow(int countMe, int countOpp, int countEmpty) const
     return 0;
 }
 
-// evaluate the entire board and return a score for the AI
-int Connect4::evaluate() const
+// evaluates the board by scanning all possible 4-cell windows
+int Connect4::evaluate(int color) const
 {
     uint64_t myBits  = (_aiIndex == 0) ? _p1Bits : _p2Bits;
     uint64_t oppBits = (_aiIndex == 0) ? _p2Bits : _p1Bits;
     int score = 0;
 
-    // center column bonus
     for (int row = 0; row < ROWS; row++) {
         int idx = bitIndex(3, row);
         if ((myBits >> idx) & 1) score += 3;
@@ -306,76 +322,59 @@ int Connect4::evaluate() const
         return evaluateWindow(countMe, countOpp, countEmpty);
     };
 
-    // horizontal
     for (int row = 0; row < ROWS; row++)
         for (int col = 0; col <= COLS - 4; col++)
             score += scoreWindow(col, row, 1, 0);
 
-    // vertical
     for (int col = 0; col < COLS; col++)
         for (int row = 0; row <= ROWS - 4; row++)
             score += scoreWindow(col, row, 0, 1);
 
-    // diagonal '\'
     for (int row = 0; row <= ROWS - 4; row++)
         for (int col = 0; col <= COLS - 4; col++)
             score += scoreWindow(col, row, 1, 1);
 
-    // diagonal '/'
     for (int row = 3; row < ROWS; row++)
         for (int col = 0; col <= COLS - 4; col++)
             score += scoreWindow(col, row, 1, -1);
 
-    return score;
+    return score * color;
 }
 
-// minimax with alpha-beta pruning
-int Connect4::minimax(int depth, int alpha, int beta, bool maximizing)
+// negamax search with alpha-beta pruning
+int Connect4::negamax(int depth, int alpha, int beta, int color)
 {
-    if (isWin(_p1Bits))
-        return (_aiIndex == 0) ? (100000 + depth) : -(100000 + depth);
-    if (isWin(_p2Bits))
-        return (_aiIndex == 1) ? (100000 + depth) : -(100000 + depth);
+    int currentPlayerIdx = (color == 1) ? _aiIndex : (1 - _aiIndex);
+    int opponentIdx = 1 - currentPlayerIdx;
+    uint64_t opponentBits = (opponentIdx == 0) ? _p1Bits : _p2Bits;
+
+    if (isWin(opponentBits)) return -(100000 + depth);
     if (boardIsFull()) return 0;
-    if (depth == 0) return evaluate();
+    if (depth == 0) return evaluate(color);
 
     std::vector<int> moves = getLegalMoves();
+    int maxEval = -10000000;
 
-    if (maximizing) {
-        int maxEval = -10000000;
-        for (int col : moves) {
-            makeMove(col, _aiIndex);
-            int eval = minimax(depth - 1, alpha, beta, false);
-            undoMove();
-            if (eval > maxEval) maxEval = eval;
-            if (maxEval > alpha) alpha = maxEval;
-            if (beta <= alpha) break;
-        }
-        return maxEval;
-    } else {
-        int humanIdx = (_aiIndex == 0) ? 1 : 0;
-        int minEval = 10000000;
-        for (int col : moves) {
-            makeMove(col, humanIdx);
-            int eval = minimax(depth - 1, alpha, beta, true);
-            undoMove();
-            if (eval < minEval) minEval = eval;
-            if (minEval < beta) beta = minEval;
-            if (beta <= alpha) break;
-        }
-        return minEval;
+    for (int col : moves) {
+        makeMove(col, currentPlayerIdx);
+        int eval = -negamax(depth - 1, -beta, -alpha, -color);
+        undoMove();
+        if (eval > maxEval) maxEval = eval;
+        if (maxEval > alpha) alpha = maxEval;
+        if (beta <= alpha) break;
     }
+
+    return maxEval;
 }
 
-// find the best column for the AI to play
+// finds the best column: checks instant win, then block, then full negamax search
 int Connect4::findBestMove()
 {
     std::vector<int> moves = getLegalMoves();
     if (moves.empty()) return -1;
 
-    int humanIdx = (_aiIndex == 0) ? 1 : 0;
+    int opponentIdx = 1 - _aiIndex;
 
-    // check for immediate win
     for (int col : moves) {
         makeMove(col, _aiIndex);
         bool wins = isWin((_aiIndex == 0) ? _p1Bits : _p2Bits);
@@ -383,37 +382,39 @@ int Connect4::findBestMove()
         if (wins) return col;
     }
 
-    // block opponent's immediate win
     for (int col : moves) {
-        makeMove(col, humanIdx);
-        bool wins = isWin((humanIdx == 0) ? _p1Bits : _p2Bits);
+        makeMove(col, opponentIdx);
+        bool wins = isWin((opponentIdx == 0) ? _p1Bits : _p2Bits);
         undoMove();
         if (wins) return col;
     }
 
-    // run full minimax search
-    int bestCol = moves[0];
+    std::vector<int> bestCols;
     int bestScore = -10000000;
 
     for (int col : moves) {
         makeMove(col, _aiIndex);
-        int score = minimax(AI_DEPTH - 1, -10000000, 10000000, false);
+        int score = -negamax(AI_DEPTH - 1, -10000000, 10000000, -1);
         undoMove();
         if (score > bestScore) {
             bestScore = score;
-            bestCol = col;
+            bestCols.clear();
+            bestCols.push_back(col);
+        } else if (score == bestScore) {
+            bestCols.push_back(col);
         }
     }
 
-    return bestCol;
+    if (bestCols.size() == 1) return bestCols[0];
+    std::uniform_int_distribution<int> dist(0, (int)bestCols.size() - 1);
+    return bestCols[dist(_rng)];
 }
 
-// called each frame when it's the AI's turn
+// called each frame on AI's turn - waits for animation then plays best move
 void Connect4::updateAI()
 {
     if (isWin(_p1Bits) || isWin(_p2Bits) || boardIsFull()) return;
 
-    // wait for animations to finish
     bool animating = false;
     _grid->forEachSquare([&animating](ChessSquare* square, int x, int y) {
         if (square->bit() && square->bit()->getMoving()) {
